@@ -1,0 +1,127 @@
+---
+// Home page (plans 03 and 07). Live from Wix Stores, fetched inside a guarded try as the kit's page skeletons do:
+//   shopCategories → fetchCategories() filtered to children of the `sports` category, by index
+//   newArrivals / popularNow → fetchProductsByCategory() of the owner-curated `new-arrivals` / `popular`
+//   product slides' photos → fetchMainImagesBySlug(), in parallel with the rest
+// Still placeholder copy in src/data/mock.ts: heroSlides / collectionSlides (a Wix CMS collection later) and memberPerks.
+// An empty list hides its section, heading included; failures are logged on the server.
+import { LockKeyhole, RefreshCcw, Truck } from '@lucide/astro';
+import CategoryTile from '../components/ui/CategoryTile.astro';
+import Carousel from '../components/ui/Carousel.astro';
+import FeatureSlide from '../components/ui/FeatureSlide.astro';
+import PerkCard from '../components/ui/PerkCard.astro';
+import ProductCard from '../components/ui/ProductCard.astro';
+import SectionHeading from '../components/ui/SectionHeading.astro';
+import type { TileTone } from '../components/ui/tones';
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { collectionSlides, heroSlides, memberPerks } from '../data/mock';
+import { fetchCategories, fetchMainImagesBySlug, fetchProductsByCategory } from '../wix/storefront/catalog';
+import type { Category, ProductSummary } from '../wix/storefront/types';
+import type { EditorialSlide } from '../data/mock';
+
+let shopCategories: Category[] = [];
+let newArrivals: ProductSummary[] = [];
+let popularNow: ProductSummary[] = [];
+const slideSlugs = [...heroSlides, ...collectionSlides].flatMap((slide) => (slide.productSlug ? [slide.productSlug] : []));
+const slideImagesRead = fetchMainImagesBySlug(slideSlugs).catch((error) => {
+  console.error('[home] slide photos read failed', error);
+  return null;
+});
+try {
+  // fetchCategories() swallows its own errors and returns [], so an empty list is the failure signal.
+  const categories = await fetchCategories();
+  if (categories.length === 0) console.error('[home] no categories from Wix');
+  const bySlug = (slug: string) => categories.find((c) => c.slug === slug);
+  if (categories.length > 0) {
+    for (const slug of ['sports', 'new-arrivals', 'popular']) if (!bySlug(slug)) console.error('[home] category missing:', slug);
+  }
+  const sports = bySlug('sports');
+  shopCategories = sports
+    ? categories.filter((c) => c.parentId === sports.id).sort((a, b) => a.index - b.index || a.name.localeCompare(b.name))
+    : [];
+  const fresh = bySlug('new-arrivals');
+  const popular = bySlug('popular');
+  // allSettled: one curated read failing never hides the other section.
+  const [freshResult, popularResult] = await Promise.allSettled([
+    fresh ? fetchProductsByCategory(fresh.id, { limit: 3 }) : Promise.resolve([]),
+    popular ? fetchProductsByCategory(popular.id, { limit: 4 }) : Promise.resolve([]),
+  ]);
+  if (freshResult.status === 'fulfilled') newArrivals = freshResult.value;
+  else console.error('[home] new arrivals read failed', freshResult.reason);
+  if (popularResult.status === 'fulfilled') popularNow = popularResult.value;
+  else console.error('[home] popular read failed', popularResult.reason);
+} catch (error) {
+  console.error('[home] catalog read failed', error);
+}
+
+// A product slide whose photo didn't load keeps imageUrl "", so Photo shows its placeholder.
+const slideImages = await slideImagesRead;
+if (slideImages) for (const slug of slideSlugs) if (!slideImages[slug]) console.error('[home] slide product missing:', slug);
+const withPhoto = (slide: EditorialSlide): EditorialSlide => {
+  const photo = slide.productSlug ? slideImages?.[slide.productSlug] : undefined;
+  return photo ? { ...slide, imageUrl: photo.url, imageAlt: photo.alt } : slide;
+};
+const heroes = heroSlides.map(withPhoto);
+const collections = collectionSlides.map(withPhoto);
+
+const categoryTones: TileTone[] = ['beige', 'mint', 'peach', 'coral', 'periwinkle'];
+const newTones: TileTone[] = ['tan', 'aqua', 'rose'];
+const popularTones: TileTone[] = ['mint', 'peach', 'periwinkle', 'lilac'];
+const tone = (tones: TileTone[], index: number) => tones[index % tones.length];
+const perkIcons = { truck: Truck, returns: RefreshCcw, lock: LockKeyhole };
+---
+
+<SiteLayout title="sempX · Sneakers" description="New releases, limited collections and every sempX category in one place.">
+  <h1 class="sr-only">sempX sneakers</h1>
+
+  {heroes.length > 0 && (
+    <Carousel label="Featured releases" count={heroes.length} arrows className="home-hero">
+      {heroes.map((slide, index) => <FeatureSlide slide={slide} index={index} total={heroes.length} tone="sand" eager />)}
+    </Carousel>
+  )}
+
+  {shopCategories.length > 0 && (
+    <section class="home-section home-section--first" aria-labelledby="shop-by-category">
+      <SectionHeading id="shop-by-category" title="Shop by Category" href="/shop" />
+      <div class="home-categories">
+        {shopCategories.map((category, index) => <CategoryTile category={category} tone={tone(categoryTones, index)} />)}
+      </div>
+    </section>
+  )}
+
+  {newArrivals.length > 0 && (
+    <section class="home-section" aria-labelledby="new-arrivals">
+      <SectionHeading id="new-arrivals" title="New Arrivals" href="/category/new-arrivals" />
+      <div class="home-new">
+        {newArrivals.map((product, index) => <ProductCard product={product} tone={tone(newTones, index)} size="feature" />)}
+      </div>
+    </section>
+  )}
+
+  {collections.length > 0 && (
+    <Carousel label="Limited collection" count={collections.length} dots="end" className="home-banner">
+      {collections.map((slide, index) => <FeatureSlide slide={slide} index={index} total={collections.length} tone="taupe" variant="banner" />)}
+    </Carousel>
+  )}
+
+  {popularNow.length > 0 && (
+    <section class="home-section home-section--after-banner" aria-labelledby="popular-right-now">
+      <SectionHeading id="popular-right-now" title="Popular Right Now" href="/category/popular" />
+      <div class="home-popular">
+        {popularNow.map((product, index) => <ProductCard product={product} tone={tone(popularTones, index)} />)}
+      </div>
+    </section>
+  )}
+
+  {memberPerks.length > 0 && (
+    <section class="home-section" aria-labelledby="members-get-more">
+      <SectionHeading id="members-get-more" title="Members Get More" />
+      <div class="home-perks">
+        {memberPerks.map((perk) => {
+          const Icon = perkIcons[perk.icon];
+          return <PerkCard title={perk.title} text={perk.text}><Icon /></PerkCard>;
+        })}
+      </div>
+    </section>
+  )}
+</SiteLayout>

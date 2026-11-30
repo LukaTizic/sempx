@@ -1,0 +1,8 @@
+---
+interface Props {
+  className?: string;
+}
+const { className = '' } = Astro.props;
+---
+<!-- Placeholder wordmark until a real sempX logo asset exists. -->
+<a href="/" class:list={['ui-wordmark', className]} aria-label="sempX home" data-placeholder="wordmark"><span aria-hidden="true">sempX</span></a>

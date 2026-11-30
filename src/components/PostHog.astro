@@ -1,0 +1,72 @@
+---
+// PostHog for storefront pages (plan 06): the official web snippet, loaded only when both vars are
+// set. It must stay is:inline. Privacy options keep personal data out (AGENTS.md): no element
+// attributes in autocapture, masked inputs and no network bodies or headers in replay, emails
+// redacted from exception text. Helpers and the event catalog live in src/scripts/analytics.ts.
+// The explore search lives in the URL as ?q= (plan 08): PostHog's own masking covers the current
+// URL, and before_send masks it in referrers, which PostHog sends raw. The thank-you page's ?orderId=
+// (plan 13) is masked the same way: Wix returns an order to anyone holding its ID. `bootstrap`
+// carries a server-picked experiment version, and a first visit's new ID (plan 14).
+import { PUBLIC_POSTHOG_HOST, PUBLIC_POSTHOG_PROJECT_TOKEN } from 'astro:env/client';
+import type { PostHogBootstrap } from '../scripts/flags-server';
+
+interface Props {
+  bootstrap?: PostHogBootstrap;
+}
+const { bootstrap } = Astro.props;
+---
+<script is:inline define:vars={{ token: PUBLIC_POSTHOG_PROJECT_TOKEN, host: PUBLIC_POSTHOG_HOST, bootstrap, dev: import.meta.env.DEV, environment: import.meta.env.MODE }}>
+  const missing = !token ? 'PUBLIC_POSTHOG_PROJECT_TOKEN' : !host ? 'PUBLIC_POSTHOG_HOST' : '';
+  if (missing) {
+    if (dev) throw new Error(missing + ' variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once ' + missing + ' is configured');
+  } else {
+    // POSTHOG_BROWSER_SNIPPET_START
+    !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],Object.defineProperty(u,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e}}),Object.defineProperty(u.people,"toString",{configurable:!0,enumerable:!0,writable:!0,value:function(){return u.toString(1)+".people (stub)"}}),o="capture identify alias people.set people.set_once set_config register register_once unregister opt_out_capturing has_opted_out_capturing opt_in_capturing reset isFeatureEnabled onFeatureFlags getFeatureFlag getFeatureFlagResult reloadFeatureFlags group updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures getActiveMatchingSurveys getSurveys getNextSurveyStep onSessionId".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+    // POSTHOG_BROWSER_SNIPPET_END
+    const EMAIL = /[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+/g;
+    const SEARCH_PARAM = /([?&](?:q|orderId)=)[^&#]*/g;
+    // Top-level properties and one level of nested objects (web vitals nest their own $current_url).
+    const maskSearch = (props, depth = 0) => {
+      if (!props || typeof props !== 'object') return;
+      for (const key of Object.keys(props)) {
+        const value = props[key];
+        if (typeof value === 'string' && /url|referrer/i.test(key)) props[key] = value.replace(SEARCH_PARAM, '$1<MASKED>');
+        else if (depth === 0 && value && typeof value === 'object' && !Array.isArray(value)) maskSearch(value, 1);
+      }
+    };
+    posthog.init(token, {
+      api_host: host,
+      defaults: '2026-08-30',
+      bootstrap,
+      capture_exceptions: {
+        capture_unhandled_errors: true,
+        capture_unhandled_rejections: true,
+        capture_console_errors: false,
+      },
+      logs: {
+        serviceName: 'sempx-web',
+        environment,
+      },
+      mask_all_element_attributes: true,
+      mask_personal_data_properties: true,
+      custom_personal_data_properties: ['q', 'orderId'],
+      session_recording: { maskAllInputs: true, recordBody: false, recordHeaders: false },
+      before_send: (event) => {
+        if (event) {
+          maskSearch(event.properties);
+          maskSearch(event.$set);
+          maskSearch(event.$set_once);
+          maskSearch(event.properties && event.properties.$set);
+          maskSearch(event.properties && event.properties.$set_once);
+        }
+        if (event && event.event === '$exception') {
+          (event.properties.$exception_list || []).forEach((item) => {
+            if (typeof item.value === 'string') item.value = item.value.replace(EMAIL, '[email]');
+          });
+        }
+        return event;
+      },
+      loaded: (instance) => window.__sempxPosthogReady?.(instance),
+    });
+  }
+</script>
