@@ -70,7 +70,3 @@ npm run dev
 ```
 
 Then open [http://localhost:4321](http://localhost:4321).
-
-## Credits
-
-Based on the 3D sneaker store tutorial by [JavaScript Mastery](https://www.youtube.com/@javascriptmastery).
